@@ -1,0 +1,59 @@
+# The whole system on one machine. DynamoDB and SQS are emulators that speak
+# the real AWS protocol, so the API code is the same one that runs on AWS.
+# Every key below is for local use only.
+x-backend: &backend
+  build: ./api
+  image: coinrush-api
+  environment: &backend-env
+    AWS_REGION: us-east-1
+    AWS_ACCESS_KEY_ID: local
+    AWS_SECRET_ACCESS_KEY: local
+    DYNAMODB_ENDPOINT: http://dynamodb:8000
+    SQS_ENDPOINT: http://sqs:9324
+    RESULTS_QUEUE_URL: http://sqs:9324/000000000000/results
+    CREATE_TABLE: "1"
+    SIGNING_KEY: local-only-signing-key
+    JOIN_KEY: local-only-join-key
+    SERVER_KEY: local-only-server-key
+    SERVER_TIMEOUT: "4"
+    MATCH_MAX_AGE: ${MATCH_MAX_AGE:-90}
+    FAULT: ${FAULT:-}
+  depends_on: [dynamodb, sqs]
+  restart: on-failure
+
+services:
+  dynamodb:
+    image: amazon/dynamodb-local:latest@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+    command: -jar DynamoDBLocal.jar -inMemory -sharedDb
+  sqs:
+    image: softwaremill/elasticmq-native:latest@sha256:e4580ab9ad1bd5cd37b4ba04911bc5ccc8cd2d9ab4de56ece65acee71c24e05c
+    volumes: ["./infra/local/elasticmq.conf:/opt/elasticmq.conf:ro"]
+    ports: ["127.0.0.1:${SQS_PORT:-19324}:9324"]
+  api:
+    <<: *backend
+    ports: ["127.0.0.1:${API_PORT:-18080}:8080"]
+    # Godot refuses host names shorter than four letters, so "api" will not do.
+    networks: { default: { aliases: [backend] } }
+    healthcheck: { test: ["CMD", "/api", "healthcheck"], interval: 1s, timeout: 2s, retries: 40 }
+  worker:
+    <<: *backend
+    command: ["worker"]
+  game:
+    build: { context: ./game, target: server }
+    image: coinrush-server
+    environment:
+      API_URL: http://backend:8080
+      JOIN_KEY: local-only-join-key
+      SERVER_KEY: local-only-server-key
+      PUBLIC_ADDR: 127.0.0.1:${GAME_PORT:-17777}
+      MATCH_SECONDS: ${MATCH_SECONDS:-30}
+      CAPACITY: ${CAPACITY:-50}
+      FAULT: ${FAULT:-}
+    ports: ["127.0.0.1:${GAME_PORT:-17777}:7777/udp"]
+    depends_on: { api: { condition: service_healthy } }
+    stop_grace_period: 60s
+  bots:
+    build: { context: ./game, target: lab }
+    image: coinrush-lab
+    init: true
+    depends_on: { api: { condition: service_healthy } }

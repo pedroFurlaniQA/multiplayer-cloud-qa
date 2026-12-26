@@ -1,0 +1,162 @@
+openapi: 3.0.3
+info: { title: Coin Rush API, version: "1.0" }
+servers: [{ url: http://127.0.0.1:18080 }]
+components:
+  securitySchemes:
+    player: { type: http, scheme: bearer }
+  parameters:
+    id: { name: id, in: path, required: true, schema: { type: string, pattern: "^[a-f0-9]{24}$" } }
+  responses:
+    Error:
+      description: Refused
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            additionalProperties: false
+            properties:
+              error:
+                type: object
+                required: [code, message]
+                additionalProperties: false
+                properties: { code: { type: string }, message: { type: string } }
+  schemas:
+    Id: { type: string, pattern: "^[a-f0-9]{24}$" }
+    Player:
+      type: object
+      additionalProperties: false
+      required: [player_id, name, points, wins, draws, losses]
+      properties:
+        player_id: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+        points: { type: integer, minimum: 0 }
+        wins: { type: integer, minimum: 0 }
+        draws: { type: integer, minimum: 0 }
+        losses: { type: integer, minimum: 0 }
+    Ticket:
+      type: object
+      additionalProperties: false
+      required: [ticket_id, status]
+      properties:
+        ticket_id: { $ref: "#/components/schemas/Id" }
+        status: { type: string, enum: [waiting, matched] }
+        match_id: { $ref: "#/components/schemas/Id" }
+        server: { type: string }
+        seat: { type: integer, enum: [0, 1] }
+        join_token: { type: string }
+    Match:
+      type: object
+      additionalProperties: false
+      required: [match_id, status, players, server_id]
+      properties:
+        match_id: { $ref: "#/components/schemas/Id" }
+        server_id: { $ref: "#/components/schemas/Id" }
+        status: { type: string, enum: [active, finished, abandoned] }
+        players: { type: array, minItems: 2, maxItems: 2, items: { $ref: "#/components/schemas/Id" } }
+        scores: { type: object, additionalProperties: { type: integer, minimum: 0 } }
+        winner: { $ref: "#/components/schemas/Id" }
+        reason: { type: string, enum: [score, draw, no_show, server_lost, timed_out] }
+paths:
+  /healthz:
+    get:
+      responses:
+        "200": { description: Up, content: { application/json: { schema: { type: object } } } }
+  /v1/players:
+    post:
+      summary: Create an account. The secret is shown only here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties: { name: { type: string, pattern: "^[A-Za-z0-9_-]{3,16}$" } }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [player_id, secret]
+                properties: { player_id: { $ref: "#/components/schemas/Id" }, secret: { type: string, minLength: 48 } }
+        "400": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/tokens:
+    post:
+      summary: Exchange the secret for an access token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [player_id, secret]
+              properties: { player_id: { type: string, maxLength: 128 }, secret: { type: string, maxLength: 128 } }
+      responses:
+        "200":
+          description: Logged in
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [access_token, expires_in]
+                properties: { access_token: { type: string }, expires_in: { type: integer } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/players/me:
+    get:
+      security: [{ player: [] }]
+      responses:
+        "200": { description: Totals, content: { application/json: { schema: { $ref: "#/components/schemas/Player" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/queue:
+    post:
+      summary: Join the queue. Repeating it returns the same ticket.
+      security: [{ player: [] }]
+      responses:
+        "202": { description: In the queue, content: { application/json: { schema: { $ref: "#/components/schemas/Ticket" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+    delete:
+      security: [{ player: [] }]
+      responses:
+        "204": { description: Out of the queue }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/tickets/{id}:
+    get:
+      summary: Poll a ticket. Only its owner can see it.
+      security: [{ player: [] }]
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { description: Ticket, content: { application/json: { schema: { $ref: "#/components/schemas/Ticket" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/matches/{id}:
+    get:
+      security: [{ player: [] }]
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { description: Match, content: { application/json: { schema: { $ref: "#/components/schemas/Match" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/leaderboard:
+    get:
+      parameters: [{ name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }]
+      responses:
+        "200":
+          description: Best players first
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [players]
+                properties: { players: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/Player" } } }
+        "400": { $ref: "#/components/responses/Error" }
